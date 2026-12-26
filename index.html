@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Classroom Noise Monitor</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      transition: background 0.2s ease;
+    }
+    body.alarm-active {
+      background: #7f1d1d;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: #1e293b;
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.45rem;
+    }
+    .subtitle {
+      margin: 0 0 18px;
+      color: #cbd5e1;
+      font-size: 0.95rem;
+    }
+    .controls-top {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    button {
+      flex: 1;
+      padding: 14px 16px;
+      font-size: 1rem;
+      font-weight: 700;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    #startBtn {
+      background: #22c55e;
+      color: #052e16;
+    }
+    #stopBtn {
+      background: #475569;
+      color: #f8fafc;
+      display: none;
+    }
+    .status {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #0f172a;
+      font-weight: 600;
+      text-align: center;
+      margin-bottom: 16px;
+    }
+    body.alarm-active .status {
+      background: #dc2626;
+      color: #fff;
+    }
+    .reading {
+      font-size: 2.4rem;
+      font-weight: 800;
+      text-align: center;
+      margin: 6px 0 12px;
+    }
+    .meter-track {
+      position: relative;
+      height: 28px;
+      background: #0f172a;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 20px;
+    }
+    #meterFill {
+      height: 100%;
+      width: 0%;
+      background: #22c55e;
+      transition: width 0.08s linear, background 0.12s linear;
+    }
+    #limitMarker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      background: #facc15;
+      left: 60%;
+    }
+    .setting {
+      margin-bottom: 14px;
+    }
+    .setting label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.92rem;
+      margin-bottom: 6px;
+      color: #e2e8f0;
+    }
+    input[type="range"] {
+      width: 100%;
+    }
+    .note {
+      margin: 12px 0 0;
+      font-size: 0.84rem;
+      color: #94a3b8;
+      line-height: 1.4;
+    }
+    #errorBox {
+      display: none;
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #450a0a;
+      color: #fecaca;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Classroom Noise Monitor</h1>
+    <p class="subtitle">Tap Start Monitoring and allow microphone access.</p>
+
+    <div class="controls-top">
+      <button id="startBtn" type="button">Start Monitoring</button>
+      <button id="stopBtn" type="button">Stop</button>
+    </div>
+
+    <div id="status" class="status">Ready</div>
+    <div class="reading"><span id="levelValue">0</span> / 100</div>
+
+    <div class="meter-track" aria-label="Live noise meter">
+      <div id="meterFill"></div>
+      <div id="limitMarker"></div>
+    </div>
+
+    <div class="setting">
+      <label for="limitSlider">
+        <span>Noise limit (yellow line)</span>
+        <strong id="limitText">60</strong>
+      </label>
+      <input id="limitSlider" type="range" min="15" max="95" value="60" />
+    </div>
+
+    <div class="setting">
+      <label for="holdSlider">
+        <span>Seconds above limit before alarm</span>
+        <strong id="holdText">1.0s</strong>
+      </label>
+      <input id="holdSlider" type="range" min="0.2" max="4" step="0.2" value="1.0" />
+    </div>
+
+    <div class="setting">
+      <label for="volumeSlider">
+        <span>Alarm volume</span>
+        <strong id="volumeText">85%</strong>
+      </label>
+      <input id="volumeSlider" type="range" min="10" max="100" value="85" />
+    </div>
+
+    <div id="errorBox" role="alert"></div>
+    <p class="note">
+      All audio stays on your device and is never recorded or uploaded.
+      The 0–100 score is a relative loudness scale because each phone or laptop mic differs.
+    </p>
+  </main>
+
+  <script>
+    const startBtn = document.getElementById("startBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const statusEl = document.getElementById("status");
+    const levelValue = document.getElementById("levelValue");
+    const meterFill = document.getElementById("meterFill");
+    const limitMarker = document.getElementById("limitMarker");
+    const limitSlider = document.getElementById("limitSlider");
+    const limitText = document.getElementById("limitText");
+    const holdSlider = document.getElementById("holdSlider");
+    const holdText = document.getElementById("holdText");
+    const volumeSlider = document.getElementById("volumeSlider");
+    const volumeText = document.getElementById("volumeText");
+    const errorBox = document.getElementById("errorBox");
+
+    let audioCtx = null;
+    let analyser = null;
+    let micStream = null;
+    let rafId = null;
+    let timeData = null;
+    let overSince = null;
+    let alarmOsc = null;
+    let alarmGain = null;
+    let alarmTimer = null;
+    let alarmActive = false;
+
+    function syncLabels() {
+      limitText.textContent = limitSlider.value;
+      limitMarker.style.left = `${limitSlider.value}%`;
+      holdText.textContent = `${Number(holdSlider.value).toFixed(1)}s`;
+      volumeText.textContent = `${volumeSlider.value}%`;
+      if (alarmGain && audioCtx) {
+        alarmGain.gain.setTargetAtTime(Number(volumeSlider.value) / 100, audioCtx.currentTime, 0.03);
+      }
+    }
+
+    limitSlider.addEventListener("input", syncLabels);
+    holdSlider.addEventListener("input", syncLabels);
+    volumeSlider.addEventListener("input", syncLabels);
+    syncLabels();
+
+    function startAlarm() {
+      if (alarmActive || !audioCtx) return;
+      alarmActive = true;
+      document.body.classList.add("alarm-active");
+      statusEl.textContent = "TOO LOUD! PLEASE QUIET DOWN";
+
+      alarmOsc = audioCtx.createOscillator();
+      alarmGain = audioCtx.createGain();
+      alarmOsc.type = "sawtooth";
+      alarmOsc.frequency.value = 880;
+      alarmGain.gain.value = Number(volumeSlider.value) / 100;
+
+      alarmOsc.connect(alarmGain);
+      alarmGain.connect(audioCtx.destination);
+      alarmOsc.start();
+
+      let high = true;
+      alarmTimer = setInterval(() => {
+        if (!alarmOsc || !audioCtx) return;
+        high = !high;
+        alarmOsc.frequency.setValueAtTime(high ? 980 : 660, audioCtx.currentTime);
+      }, 280);
+    }
+
+    function stopAlarm() {
+      if (!alarmActive) return;
+      alarmActive = false;
+      document.body.classList.remove("alarm-active");
+      if (alarmTimer) {
+        clearInterval(alarmTimer);
+        alarmTimer = null;
+      }
+      if (alarmOsc) {
+        try { alarmOsc.stop(); } catch (_) {}
+        alarmOsc.disconnect();
+        alarmOsc = null;
+      }
+      if (alarmGain) {
+        alarmGain.disconnect();
+        alarmGain = null;
+      }
+    }
+
+    function measureLoop(now) {
+      analyser.getByteTimeDomainData(timeData);
+      let sumSquares = 0;
+      for (let i = 0; i < timeData.length; i++) {
+        const centered = (timeData[i] - 128) / 128;
+        sumSquares += centered * centered;
+      }
+      const rms = Math.sqrt(sumSquares / timeData.length);
+      const level = Math.min(100, Math.round(rms * 240));
+      const limit = Number(limitSlider.value);
+      const holdMs = Number(holdSlider.value) * 1000;
+
+      levelValue.textContent = level;
+      meterFill.style.width = `${level}%`;
+
+      if (level >= limit) {
+        meterFill.style.background = "#ef4444";
+        if (overSince === null) overSince = now;
+        if (now - overSince >= holdMs) {
+          startAlarm();
+        } else if (!alarmActive) {
+          statusEl.textContent = "Getting loud...";
+        }
+      } else {
+        meterFill.style.background = level >= limit * 0.8 ? "#facc15" : "#22c55e";
+        overSince = null;
+        if (alarmActive) stopAlarm();
+        statusEl.textContent = "Listening — Classroom is quiet";
+      }
+
+      rafId = requestAnimationFrame(measureLoop);
+    }
+
+    async function startMonitoring() {
+      errorBox.style.display = "none";
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        errorBox.textContent = "Open this page over HTTPS (such as GitHub Pages) or localhost so the browser can use the microphone.";
+        errorBox.style.display = "block";
+        return;
+      }
+
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+        await audioCtx.resume();
+
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+
+        const source = audioCtx.createMediaStreamSource(micStream);
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 1024;
+        timeData = new Uint8Array(analyser.fftSize);
+        source.connect(analyser);
+
+        startBtn.style.display = "none";
+        stopBtn.style.display = "inline-block";
+        statusEl.textContent = "Listening — Classroom is quiet";
+        rafId = requestAnimationFrame(measureLoop);
+      } catch (err) {
+        errorBox.textContent = `Microphone error: ${err.message}. Allow mic permission in your browser settings and tap Start Monitoring again.`;
+        errorBox.style.display = "block";
+        stopMonitoring();
+      }
+    }
+
+    function stopMonitoring() {
+      stopAlarm();
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (micStream) {
+        micStream.getTracks().forEach((track) => track.stop());
+        micStream = null;
+      }
+      if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      overSince = null;
+      levelValue.textContent = "0";
+      meterFill.style.width = "0%";
+      statusEl.textContent = "Stopped";
+      stopBtn.style.display = "none";
+      startBtn.style.display = "inline-block";
+    }
+
+    startBtn.addEventListener("click", startMonitoring);
+    stopBtn.addEventListener("click", stopMonitoring);
+  </script>
+</body>
+</html>
